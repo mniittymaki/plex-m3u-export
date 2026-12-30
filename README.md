@@ -88,10 +88,53 @@ Do not put the token in the script, a shell history you share, or this git
 repository. If a token has been pasted into a chat or committed, revoke it in
 Plex and create a new one.
 
+## Download the tracks
+
+After you choose the playlists, the script can save every audio file, including
+tracks that were skipped in the library playlist because they sit outside the
+path prefix.
+
+Say yes to the download question, or pass `--download`:
+
+```bash
+python3 plex_m3u_export.py \
+  --url http://192.168.1.10:32400 \
+  --output /srv/music/Playlists \
+  --download /media/usb/House \
+  --library-root /srv/music \
+  --playlists 1,3
+```
+
+`--library-root` is the real folder that the Plex prefix maps to. Tracks are
+copied from there. Leave it empty on a Mac or Windows PC and the files are
+downloaded from the Plex server instead. Each playlist gets its own folder and
+an `.m3u8` that points at the saved files. A file that is already there, with
+the same size, is left alone.
+
+## Graphical window
+
+On macOS and Windows, open the local window:
+
+```bash
+python3 plex_m3u_gui.py
+```
+
+The same thing is `python3 plex_m3u_export.py --gui`. On Windows,
+`pythonw plex_m3u_gui.pyw` opens it without a terminal.
+
+The window runs only on that computer and opens in the browser. It does not
+need Tk, which is often missing from Homebrew Python on a Mac. Use Browse for
+folders, load the playlists, uncheck any you do not want, and turn on
+**Download the tracks** when you want the audio too. Quit closes the program.
+Leave the terminal open while you use it, unless you started it with `pythonw`.
+
+The token is not stored unless you tick **Remember token on this computer**.
+That saves it in the browser on this machine only.
+
 ## Tests
 
 ```bash
-python3 -m unittest test_plex_m3u_export.py
+python3 -m unittest discover
 ```
 
 The tests use a local fake Plex server.

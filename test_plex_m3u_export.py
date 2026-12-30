@@ -39,17 +39,42 @@ PLAYLISTS = [
         "smart": "1",
     },
 ]
+def _track(rating, path, body):
+    return {
+        "ratingKey": rating,
+        "Media": [
+            {
+                "Part": [
+                    {
+                        "id": rating,
+                        "key": f"/library/parts/{rating}/file",
+                        "file": path,
+                        "size": len(body),
+                    }
+                ]
+            }
+        ],
+    }
+
+
+FILES = {
+    "/library/parts/t1/file": b"AUDIO-ONE",
+    "/library/parts/t2/file": b"AUDIO-TWO",
+    "/library/parts/t3/file": b"AUDIO-NOPE",
+    "/library/parts/t4/file": b"AUDIO-ROAD",
+    "/library/parts/t5/file": b"AUDIO-CLIP",
+}
 ITEMS = {
     "11": [
-        {"ratingKey": "t1", "Media": [{"Part": [{"file": "/music/Artist/Album/01 Track.flac"}]}]},
-        {"ratingKey": "t2", "Media": [{"Part": [{"file": "/music/Artist/Album/02 Track.flac"}]}]},
-        {"ratingKey": "t3", "Media": [{"Part": [{"file": "/downloads/nope.mp3"}]}]},
+        _track("t1", "/music/Artist/Album/01 Track.flac", FILES["/library/parts/t1/file"]),
+        _track("t2", "/music/Artist/Album/02 Track.flac", FILES["/library/parts/t2/file"]),
+        _track("t3", "/downloads/nope.mp3", FILES["/library/parts/t3/file"]),
     ],
     "12": [
-        {"ratingKey": "t4", "Media": [{"Part": [{"file": "/music/Road/song.mp3"}]}]},
+        _track("t4", "/music/Road/song.mp3", FILES["/library/parts/t4/file"]),
     ],
     "13": [
-        {"ratingKey": "t5", "Media": [{"Part": [{"file": "/video/clip.mkv"}]}]},
+        _track("t5", "/video/clip.mkv", FILES["/library/parts/t5/file"]),
     ],
 }
 
@@ -84,6 +109,14 @@ class PlexHandler(BaseHTTPRequestHandler):
                     }
                 },
             )
+            return
+        if parsed.path in FILES:
+            body = FILES[parsed.path]
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         self._send(404, {"MediaContainer": {}})
 
@@ -287,6 +320,7 @@ class ServerTests(unittest.TestCase):
                     extra,
                     "",  # type default audio
                     "2",
+                    "n",  # do not download tracks
                 ]
             )
 
@@ -310,6 +344,81 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(handle.read(), "#EXTM3U\n../Road/song.mp3\n")
             self.assertTrue(os.path.isdir(extra))
             self.assertNotIn(TOKEN, stdout.getvalue())
+
+    def test_downloads_every_track_over_http_and_copies_local_files(self):
+        with PlexServer() as server, tempfile.TemporaryDirectory() as tmp:
+            library = os.path.join(tmp, "library")
+            local = os.path.join(library, "Artist", "Album", "01 Track.flac")
+            os.makedirs(os.path.dirname(local))
+            with open(local, "wb") as handle:
+                handle.write(b"LOCAL-FLAC")
+            output = os.path.join(tmp, "playlists")
+            download = os.path.join(tmp, "taken")
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                code = exporter.main(
+                    [
+                        "--url",
+                        server.url,
+                        "--token",
+                        TOKEN,
+                        "--output",
+                        output,
+                        "--download",
+                        download,
+                        "--library-root",
+                        library,
+                        "--playlists",
+                        "1",
+                    ],
+                    env={},
+                    stdin_tty=False,
+                )
+            self.assertEqual(code, 0, stdout.getvalue())
+            folder = os.path.join(download, "Friday_House")
+            with open(os.path.join(folder, "Artist", "Album", "01 Track.flac"), "rb") as handle:
+                self.assertEqual(handle.read(), b"LOCAL-FLAC")
+            with open(os.path.join(folder, "Artist", "Album", "02 Track.flac"), "rb") as handle:
+                self.assertEqual(handle.read(), b"AUDIO-TWO")
+            with open(os.path.join(folder, "nope.mp3"), "rb") as handle:
+                self.assertEqual(handle.read(), b"AUDIO-NOPE")
+            with open(os.path.join(folder, "Friday_House.m3u8"), encoding="utf-8") as handle:
+                playlist = handle.read()
+            self.assertIn("Artist/Album/01 Track.flac", playlist)
+            self.assertIn("nope.mp3", playlist)
+            self.assertNotIn(TOKEN, stdout.getvalue())
+            self.assertIn("copied 1", stdout.getvalue())
+            self.assertIn("downloaded 2", stdout.getvalue())
+
+    def test_refuses_track_paths_that_leave_the_download_folder(self):
+        with self.assertRaises(ValueError):
+            exporter.relative_track_path("/music/../../etc/passwd", "/music/", {})
+        self.assertIsNone(
+            exporter.local_source("/music/../../secret.mp3", "/music/", "/tmp/library")
+        )
+
+    def test_dry_run_does_not_download_audio(self):
+        with PlexServer() as server, tempfile.TemporaryDirectory() as tmp:
+            download = os.path.join(tmp, "taken")
+            code = exporter.main(
+                [
+                    "--url",
+                    server.url,
+                    "--token",
+                    TOKEN,
+                    "--output",
+                    os.path.join(tmp, "playlists"),
+                    "--download",
+                    download,
+                    "--playlists",
+                    "2",
+                    "--dry-run",
+                ],
+                env={},
+                stdin_tty=False,
+            )
+            self.assertEqual(code, 0)
+            self.assertFalse(os.path.exists(download))
 
 
 if __name__ == "__main__":
